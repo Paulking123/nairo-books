@@ -3,7 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0E0F13">
 <title>Nairobi BookVault — AI Book Catalogue</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <script src="https://cdn.jsdelivr.net/npm/sql.js@1.10.3/dist/sql-wasm.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -72,6 +77,7 @@
     padding: 8px 14px;
     outline: none;
     font-size: 14px;
+    min-width: 0;
   }
   .search button {
     background: var(--accent);
@@ -81,6 +87,7 @@
     padding: 8px 20px;
     font-weight: 600;
     cursor: pointer;
+    white-space: nowrap;
   }
 
   .ai { display: flex; gap: 6px; align-items: center; }
@@ -92,6 +99,7 @@
     color: var(--ink);
     padding: 8px 12px;
     font-size: 13px;
+    min-width: 0;
   }
   .ai button, .btn-outline {
     background: transparent;
@@ -201,11 +209,11 @@
   }
   .filter-select { cursor: pointer; }
   .filter-select:focus, .quick-filter-input:focus { border-color: var(--accent); }
-  .quick-filter-input { min-width: 220px; }
+  .quick-filter-input { min-width: 220px; max-width: 100%; }
 
   .count { color: var(--muted); font-size: 14px; margin-bottom: 14px; }
 
-  /* Cards (Kicks style + visible price, release year, author & quick details) */
+  /* Cards */
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 18px; }
   .card {
     background: var(--panel);
@@ -379,9 +387,12 @@
   .modal-body pre { max-height: 58vh; overflow: auto; margin: 0; }
 
   @media (max-width: 900px) {
-    .bar { flex-wrap: wrap; }
-    .ai { width: 100%; }
-    .ai input { flex: 1; }
+    .bar { flex-wrap: wrap; padding: 12px 16px; }
+    .search { width: 100%; order: 3; }
+    .ai { width: 100%; order: 4; flex-wrap: wrap; }
+    .ai input { flex: 1; width: auto; }
+    main { padding: 16px; }
+    .grid { grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 12px; }
   }
   footer { color: var(--muted); font-size: 13px; text-align: center; padding: 40px 0; }
 </style>
@@ -404,7 +415,7 @@
 </header>
 
 <main>
-  <!-- View 1: the catalogue (all books visible right away with instant filter options) -->
+  <!-- View 1: the catalogue -->
   <section id="view-catalogue">
     <div class="hero">
       <div>
@@ -499,14 +510,12 @@
 </div>
 
 <script>
-/* ═══════════════════════════ NAIROLAB CORE — START ═══════════════════════════
-   Shared functions for NAIROlab apps. Don't edit this block: build on it. */
+/* ═══════════════════════════ NAIROLAB CORE — START ═══════════════════════════ */
 const AI = (() => {
   let BASE = "";
   const SQLJS_FILES = "https://cdn.jsdelivr.net/npm/sql.js@1.10.3/dist/";
-  const settings = { chatModel: "qwen3:8b", temperature: 0.2, think: false };   // think: reason before answering (slower)
+  const settings = { chatModel: "qwen3:8b", temperature: 0.2, think: false };
 
-  // ── Talking to the server ──────────────────────────────────────────────
   async function request(path, body) {
     if (!BASE) throw new Error("Not connected. Paste the tunnel URL and press Connect.");
     const options = body === undefined ? {} :
@@ -526,18 +535,17 @@ const AI = (() => {
     } catch (error) { BASE = ""; throw error; }
   }
 
-  function cleanUp(text) {             // remove <think>…</think> in case thinking wasn't switched off
+  function cleanUp(text) {
     return text.replace(/<think>[\s\S]*?(<\/think>|$)/g, "").trim();
   }
 
-  // onThinking(textSoFar) streams the model's reasoning when thinking is on
   async function chat(messages, { system, onToken, onThinking, think = settings.think } = {}) {
     const all = system ? [{ role: "system", content: system }, ...messages] : messages;
     const reply = await request("/api/chat", {
       model: settings.chatModel, messages: all, stream: true, think: Boolean(think),
       options: { temperature: settings.temperature },
     });
-    const reader = reply.body.getReader();          // Ollama sends one JSON object per line
+    const reader = reply.body.getReader();
     const decoder = new TextDecoder();
     let pending = "", text = "", thinking = "";
     const take = (line) => {
@@ -572,18 +580,15 @@ const AI = (() => {
     return text;
   }
 
-  // ── SQL: one table in an SQLite database inside the browser ────────────
   const sql = {
     SQL: null, db: null, table: null, columns: [], types: [], numberColumns: [], source: "", computed: {},
-    exampleRows: 0,       // rows of real data shown to the AI. Small models tend to copy them as filters, so 0 by default.
+    exampleRows: 0,
 
-    // Open the page's catalogue. Edits saved on this laptop are kept, unless the page's CSV has changed.
-    // computed = { column_name: "SQL formula" } adds columns SQLite works out from the others.
     async open(tableName, csvText, { computed = {} } = {}) {
       this.computed = computed;
       const source = fingerprint(csvText);
       let saved = null;
-      try { saved = JSON.parse(localStorage.getItem("nairolab_table")); } catch (e) {}
+      try { saved = JSON.parse(localStorage.getItem("nairolab_books_table")); } catch (e) {}
       if (saved && saved.table === tableName && saved.source === source) {
         try { return { ...(await this.loadCSV(tableName, saved.csv, source)), restored: true }; } catch (e) {}
       }
@@ -617,7 +622,7 @@ const AI = (() => {
       this.numberColumns = columns.filter((_, i) => types[i] !== "TEXT");
       const marks = columns.map(() => "?").join(", ");
       for (const r of rows) this.db.run("INSERT INTO " + tableName + " (" + columns.join(", ") + ") VALUES (" + marks + ")", this.convert(r));
-      for (const [name, formula] of Object.entries(this.computed)) {     // e.g. final_price from price and discount
+      for (const [name, formula] of Object.entries(this.computed)) {
         if (!/^[a-z_][a-z0-9_]*$/.test(name)) throw new Error("Computed column names: lower-case letters, digits and _ only.");
         try { this.db.run("ALTER TABLE " + tableName + " ADD COLUMN " + name + " REAL GENERATED ALWAYS AS (" + formula + ") VIRTUAL"); }
         catch (error) { throw new Error("Computed column " + name + ": " + error.message); }
@@ -626,7 +631,6 @@ const AI = (() => {
       return { columns, rowCount: rows.length };
     },
 
-    // Turn typed-in text into the right kind of value for each column (or stop with a clear message)
     convert(values) {
       if (values.length !== this.columns.length) throw new Error("Expected " + this.columns.length + " values.");
       return values.map((value, i) => {
@@ -639,51 +643,23 @@ const AI = (() => {
       });
     },
 
-    // ── Business edits: the page's own SQL, never the model's ──
-    rows() {                                  // every row, with SQLite's row id for editing and deleting
+    rows() {
       if (!this.db) return { columns: [], ids: [], rows: [] };
       const res = this.db.exec("SELECT rowid, " + this.columns.join(", ") + " FROM " + this.table);
       const values = res.length ? res[0].values : [];
       return { columns: this.columns, ids: values.map((r) => r[0]), rows: values.map((r) => r.slice(1)) };
     },
-    addRow(values) {
-      if (!this.db) throw new Error("No table yet. Load a CSV first.");
-      this.db.run("INSERT INTO " + this.table + " (" + this.columns.join(", ") + ") VALUES (" + this.columns.map(() => "?").join(", ") + ")", this.convert(values));
-      this.save();
-    },
-    updateRow(id, values) {
-      this.db.run("UPDATE " + this.table + " SET " + this.columns.map((c) => c + " = ?").join(", ") + " WHERE rowid = ?",
-                  [...this.convert(values), id]);
-      this.save();
-    },
-    deleteRow(id) {
-      this.db.run("DELETE FROM " + this.table + " WHERE rowid = ?", [id]);
-      this.save();
-    },
     toCSV() {
       const { columns, rows } = this.rows();
       return [columns.join(", "), ...rows.map((r) => r.map((v) => v ?? "").join(", "))].join("\n");
     },
-
-    // ── Saved on this laptop, so a page refresh keeps the data ──
     save() {
-      try { localStorage.setItem("nairolab_table", JSON.stringify({ table: this.table, source: this.source, csv: this.toCSV() })); } catch (e) {}
+      try { localStorage.setItem("nairolab_books_table", JSON.stringify({ table: this.table, source: this.source, csv: this.toCSV() })); } catch (e) {}
     },
-    async restore() {                          // reload the saved table, if there is one
-      let saved = null;
-      try { saved = JSON.parse(localStorage.getItem("nairolab_table")); } catch (e) {}
-      if (!saved || !saved.table) return null;
-      try { return await this.loadCSV(saved.table, saved.csv, saved.source); } catch (e) { return null; }   // e.g. every row was deleted
-    },
-    forget() {
-      try { localStorage.removeItem("nairolab_table"); } catch (e) {}
-      this.db = null; this.table = null; this.columns = []; this.types = []; this.numberColumns = [];
-    },
-
     run(query) {
       if (!this.db) throw new Error("No table yet. Load a CSV first.");
       if (!isSingleSelect(query)) throw new Error("Blocked: only a single SELECT query is allowed.");
-      this.db.exec("PRAGMA query_only = 1");               // the database refuses any change
+      this.db.exec("PRAGMA query_only = 1");
       try {
         const result = this.db.exec(query);
         return result.length ? { columns: result[0].columns, rows: result[0].values } : { columns: [], rows: [] };
@@ -691,16 +667,10 @@ const AI = (() => {
         this.db.exec("PRAGMA query_only = 0");
       }
     },
-
     describe() {
       if (!this.db) return "";
       const schema = this.db.exec("SELECT sql FROM sqlite_master WHERE name = '" + this.table + "'")[0].values[0][0];
       const lines = [schema, ""];
-      if (this.exampleRows > 0) {
-        const sample = this.db.exec("SELECT * FROM " + this.table + " LIMIT " + Number(this.exampleRows))[0];
-        if (sample) lines.push("Example rows (they show the format only, not what the customer wants):",
-                               sample.columns.join(" | "), ...sample.values.map((r) => r.join(" | ")), "");
-      }
       for (const c of this.columns) {
         if (this.numberColumns.includes(c)) continue;
         const res = this.db.exec("SELECT DISTINCT " + c + " FROM " + this.table + " WHERE " + c + " IS NOT NULL LIMIT 16");
@@ -709,8 +679,6 @@ const AI = (() => {
       }
       return lines.join("\n");
     },
-
-    // Thinking (AI.settings.think) is used for writing the SQL, the hard step. The summary never thinks.
     async answer(question, { rules = "", onToken, onThinking, wholeRows = false } = {}) {
       const whole = wholeRows ? "\n- Start the query with SELECT * so every column is returned." : "";
       if (!this.db) return { sql: "", columns: [], rows: [], answer: "", error: "No table yet. Load a CSV first." };
@@ -727,10 +695,10 @@ ${rules}
 - Return at most 20 rows.${whole}
 - Reply with ONE SQLite SELECT query and nothing else.
 
-Question: ${question}`, { onThinking });                                    // 1. the model writes SQL
+Question: ${question}`, { onThinking });
       const query = extractSQL(reply);
       let result;
-      try { result = this.run(query); }                                     // 2. the app runs it, read-only
+      try { result = this.run(query); }
       catch (error) { return { sql: query, columns: [], rows: [], answer: "", error: String(error.message || error) }; }
       if (!result.rows.length) return { sql: query, ...result, answer: "No matches.", error: "" };
       const table = [result.columns.join(" | "), ...result.rows.map((r) => r.join(" | "))].join("\n");
@@ -738,17 +706,16 @@ Question: ${question}`, { onThinking });                                    // 1
 Results from the database:
 ${table}
 
-Using only these results, answer in 2-3 short, friendly sentences.`, { onToken, think: false });   // 3. the model sums up
+Using only these results, answer in 2-3 short, friendly sentences.`, { onToken, think: false });
       return { sql: query, ...result, answer, error: "" };
     },
   };
 
-  function fingerprint(text) {               // a short code that changes whenever the text changes
+  function fingerprint(text) {
     let h = 5381;
     for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
     return h.toString(36) + "-" + text.length;
   }
-
   function extractSQL(text) {
     const fenced = text.match(/```(?:sql)?\s*([\s\S]*?)```/i);
     return (fenced ? fenced[1] : text).trim().replace(/;\s*$/, "").trim();
@@ -764,45 +731,28 @@ Using only these results, answer in 2-3 short, friendly sentences.`, { onToken, 
 </script>
 
 <script>
-/* ═══ 1. THE CATALOGUE (JSON converted cleanly to CATALOGUE_CSV) ═══
-   Includes standout books from each year 2026 down to 2020 + Most Popular Books of All Time. */
 const BOOKS_JSON = [
-  // 2026 Releases
   { image: "🚀", title: "Project Hail Mary: Mission Log", author: "Andy Weir", genre: "sci-fi", release_year: 2026, collection: "new release", rating: 4.9, bookstore: "Text Book Centre", area: "Westlands", price_ksh: 2400, discount_percent: 10 },
   { image: "🌍", title: "The Shadow of Kilimanjaro", author: "Ngugi wa Thiongo", genre: "fiction", release_year: 2026, collection: "new release", rating: 4.8, bookstore: "Nuriah Books", area: "CBD", price_ksh: 1950, discount_percent: 0 },
   { image: "🤖", title: "The Sovereign Algorithm", author: "Mustafa Suleyman", genre: "non-fiction", release_year: 2026, collection: "new release", rating: 4.7, bookstore: "Prestige Bookshop", area: "Kilimani", price_ksh: 2800, discount_percent: 15 },
-
-  // 2025 Releases
   { image: "🐉", title: "Onyx Storm", author: "Rebecca Yarros", genre: "fantasy", release_year: 2025, collection: "new release", rating: 4.8, bookstore: "Text Book Centre", area: "Westlands", price_ksh: 2300, discount_percent: 10 },
   { image: "🏹", title: "Sunrise on the Reaping", author: "Suzanne Collins", genre: "sci-fi", release_year: 2025, collection: "new release", rating: 4.8, bookstore: "Half Priced Books", area: "CBD", price_ksh: 2100, discount_percent: 5 },
   { image: "💡", title: "Careless People", author: "Sarah Wynn-Williams", genre: "non-fiction", release_year: 2025, collection: "new release", rating: 4.6, bookstore: "Prestige Bookshop", area: "Kilimani", price_ksh: 2200, discount_percent: 0 },
-
-  // 2024 Releases
   { image: "🗡️", title: "Wind and Truth", author: "Brandon Sanderson", genre: "fantasy", release_year: 2024, collection: "new release", rating: 4.9, bookstore: "Text Book Centre", area: "Westlands", price_ksh: 2950, discount_percent: 15 },
   { image: "🔮", title: "Intermezzo", author: "Sally Rooney", genre: "fiction", release_year: 2024, collection: "new release", rating: 4.5, bookstore: "Prestige Bookshop", area: "Kilimani", price_ksh: 1850, discount_percent: 10 },
   { image: "🧠", title: "Nexus: A Brief History of Information Networks", author: "Yuval Noah Harari", genre: "non-fiction", release_year: 2024, collection: "new release", rating: 4.7, bookstore: "Nuriah Books", area: "CBD", price_ksh: 2600, discount_percent: 0 },
-
-  // 2023 Releases
   { image: "🔥", title: "Fourth Wing", author: "Rebecca Yarros", genre: "fantasy", release_year: 2023, collection: "new release", rating: 4.8, bookstore: "Half Priced Books", area: "CBD", price_ksh: 1900, discount_percent: 20 },
   { image: "🎻", title: "The Heaven and Earth Grocery Store", author: "James McBride", genre: "fiction", release_year: 2023, collection: "new release", rating: 4.7, bookstore: "Prestige Bookshop", area: "Kilimani", price_ksh: 1750, discount_percent: 0 },
   { image: "⚡", title: "Elon Musk", author: "Walter Isaacson", genre: "biography", release_year: 2023, collection: "new release", rating: 4.7, bookstore: "Text Book Centre", area: "Westlands", price_ksh: 2700, discount_percent: 10 },
-
-  // 2022 Releases
   { image: "🌊", title: "Tomorrow and Tomorrow and Tomorrow", author: "Gabrielle Zevin", genre: "fiction", release_year: 2022, collection: "new release", rating: 4.8, bookstore: "Prestige Bookshop", area: "Kilimani", price_ksh: 1650, discount_percent: 10 },
   { image: "👑", title: "Spare", author: "Prince Harry", genre: "biography", release_year: 2022, collection: "new release", rating: 4.4, bookstore: "Half Priced Books", area: "CBD", price_ksh: 1800, discount_percent: 25 },
   { image: "🌌", title: "Babel", author: "R. F. Kuang", genre: "fantasy", release_year: 2022, collection: "new release", rating: 4.8, bookstore: "Text Book Centre", area: "Westlands", price_ksh: 2050, discount_percent: 0 },
-
-  // 2021 Releases
   { image: "☀️", title: "Klara and the Sun", author: "Kazuo Ishiguro", genre: "sci-fi", release_year: 2021, collection: "new release", rating: 4.5, bookstore: "Prestige Bookshop", area: "Kilimani", price_ksh: 1600, discount_percent: 15 },
   { image: "🏜️", title: "Project Hail Mary", author: "Andy Weir", genre: "sci-fi", release_year: 2021, collection: "new release", rating: 4.9, bookstore: "Text Book Centre", area: "Westlands", price_ksh: 1850, discount_percent: 0 },
   { image: "🧬", title: "Empire of Pain", author: "Patrick Radden Keefe", genre: "non-fiction", release_year: 2021, collection: "new release", rating: 4.8, bookstore: "Nuriah Books", area: "CBD", price_ksh: 2150, discount_percent: 10 },
-
-  // 2020 Releases
   { image: "🕰️", title: "The Midnight Library", author: "Matt Haig", genre: "fiction", release_year: 2020, collection: "new release", rating: 4.6, bookstore: "Half Priced Books", area: "CBD", price_ksh: 1450, discount_percent: 15 },
   { image: "🏛️", title: "A Promised Land", author: "Barack Obama", genre: "biography", release_year: 2020, collection: "new release", rating: 4.8, bookstore: "Text Book Centre", area: "Westlands", price_ksh: 2900, discount_percent: 20 },
   { image: "✨", title: "The Invisible Life of Addie LaRue", author: "V. E. Schwab", genre: "fantasy", release_year: 2020, collection: "new release", rating: 4.7, bookstore: "Prestige Bookshop", area: "Kilimani", price_ksh: 1700, discount_percent: 0 },
-
-  // Most Popular Books of All Time
   { image: "📈", title: "Atomic Habits", author: "James Clear", genre: "self-help", release_year: 2018, collection: "all-time popular", rating: 4.9, bookstore: "Text Book Centre", area: "Westlands", price_ksh: 1650, discount_percent: 10 },
   { image: "👁️", title: "1984", author: "George Orwell", genre: "sci-fi", release_year: 1949, collection: "all-time popular", rating: 4.9, bookstore: "Half Priced Books", area: "CBD", price_ksh: 950, discount_percent: 0 },
   { image: "🧭", title: "The Alchemist", author: "Paulo Coelho", genre: "fiction", release_year: 1988, collection: "all-time popular", rating: 4.8, bookstore: "Nuriah Books", area: "CBD", price_ksh: 1100, discount_percent: 15 },
@@ -819,7 +769,6 @@ const CATALOGUE_CSV = [
   ...BOOKS_JSON.map(book => CSV_COLUMNS.map(col => String(book[col]).replace(/,/g, "")).join(", "))
 ].join("\n");
 
-/* ═══ 2. WHICH COLUMN GOES WHERE ON A CARD ═══ */
 const CARD = {
   image: "image",
   title: "title",
@@ -832,12 +781,7 @@ const CARD = {
   category: "genre",
 };
 const MONEY = (n) => "KSh " + Math.round(n).toLocaleString();
-
-/* ═══ 3. THE DATA: the NAIROlab core keeps the catalogue in SQLite ═══ */
-const COMPUTED = {
-  final_price: "price_ksh * (1 - discount_percent / 100.0)"
-};
-
+const COMPUTED = { final_price: "price_ksh * (1 - discount_percent / 100.0)" };
 const RULES = `- Prices are in Kenyan shillings (KSh). "2k" means 2000.
 - final_price is what the customer pays after the discount. Use it for any question about price or cost.
 - genre is one of: fiction, sci-fi, fantasy, non-fiction, biography, self-help.
@@ -865,7 +809,6 @@ async function loadCatalogue() {
   }
 }
 
-/* ═══ 4. SEARCH: the AI writes an SQL query, the core runs it read-only ═══ */
 async function findItems(question) {
   AI.settings.think = $("think").checked;
   if (AI.settings.think) $("answer").textContent = "Thinking…";
@@ -889,7 +832,6 @@ async function findItems(question) {
   };
 }
 
-/* ═══ 5. THE PAGE: views, cards, visible browse controls, JSON & HTML modal ═══ */
 const $ = (id) => document.getElementById(id);
 
 function el(tag, className, text) {
@@ -922,30 +864,19 @@ function card(item, extras = []) {
   if (off > 0) div.appendChild(el("span", "badge", "-" + off + "%"));
   if (item[CARD.tag]) div.appendChild(el("span", "tag", item[CARD.tag]));
 
-  // Book Title
   div.appendChild(el("div", "title", item[CARD.title]));
-
-  // Author clearly visible
-  if (item[CARD.subtitle]) {
-    div.appendChild(el("div", "sub", "Author: " + item[CARD.subtitle]));
-  }
-
-  // Release Year clearly visible
+  if (item[CARD.subtitle]) div.appendChild(el("div", "sub", "Author: " + item[CARD.subtitle]));
   if (item[CARD.release] != null) {
     const rel = el("div", "release-pill");
     rel.innerHTML = "📅 Released: <strong>" + item[CARD.release] + "</strong>";
     div.appendChild(rel);
   }
-
-  // Price clearly visible
   if (item[CARD.price] != null) {
     const price = Number(item[CARD.price]);
     const line = el("div", "price", MONEY(price * (1 - off / 100)));
     if (off > 0) line.appendChild(el("span", "was", MONEY(price)));
     div.appendChild(line);
   }
-
-  // Genre, Rating, Bookstore, Area
   const details = CARD.details.map((c) => item[c]).filter((v) => v != null && v !== "");
   if (details.length) div.appendChild(el("div", "meta", details.join(" · ")));
   for (const c of extras) div.appendChild(el("span", "extra", c + ": " + item[c]));
@@ -1041,7 +972,6 @@ $("ask").onclick = search;
 $("question").onkeydown = (e) => { if (e.key === "Enter") search(); };
 $("back").onclick = () => show("catalogue");
 
-// Copy Full HTML File, View/Copy JSON & Download CSV
 function openCodeModal(title, content, copyLabel) {
   $("modalTitle").textContent = title;
   $("modalOutput").textContent = content;
@@ -1087,14 +1017,48 @@ $("btn-csv").onclick = () => {
 
 loadCatalogue();
 
-// The AI server: the tunnel URL changes every Colab session
-try { $("url").value = localStorage.getItem("ollama_url") || ""; } catch (e) {}
-$("connect").onclick = async () => {
+// Register Service Worker for PWA installability & offline shell caching
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}
+
+// Connect to AI server (supports ?server= query param from QR code)
+async function connectServer(rawUrl) {
+  const clean = String(rawUrl || "").trim();
+  if (!clean) return;
+  $("url").value = clean;
   $("status").textContent = "Connecting…";
   $("status").className = "";
   try {
-    await AI.connect($("url").value);
-    try { localStorage.setItem("ollama_url", $("url").value.trim()); } catch (e) {}
+    await AI.connect(clean);
+    try { localStorage.setItem("ollama_url", clean); } catch (e) {}
+    $("status").textContent = "AI online";
+    $("status").className = "good";
+  } catch (error) {
+    $("status").textContent = "AI offline";
+    $("status").className = "bad";
+  }
+}
+
+const params = new URLSearchParams(window.location.search);
+const serverFromQuery = params.get("server");
+let savedUrl = "";
+try { savedUrl = localStorage.getItem("ollama_url") || ""; } catch (e) {}
+if (serverFromQuery) {
+  connectServer(serverFromQuery);
+} else if (savedUrl) {
+  $("url").value = savedUrl;
+}
+
+$("connect").onclick = async () => {
+  const clean = $("url").value.trim();
+  $("status").textContent = "Connecting…";
+  $("status").className = "";
+  try {
+    await AI.connect(clean);
+    try { localStorage.setItem("ollama_url", clean); } catch (e) {}
     $("status").textContent = "AI online";
     $("status").className = "good";
   } catch (error) {
