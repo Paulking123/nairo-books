@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Nairobi Kicks",
-  "short_name": "Kicks",
-  "description": "Sneakers, boots and slides from Nairobi's best sellers, with AI search",
+  "name": "Nairobi BookStore",
+  "short_name": "NairoBook",
+  "description": "Iteresting and Catchy books at your disposle, for a cheap and affordable price.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
